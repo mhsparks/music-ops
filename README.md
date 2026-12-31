@@ -60,7 +60,8 @@ Bandcamp .zip (unpack)     ─┘                                              �
 | Push to Pi | `uv run music push --dry-run` / `music push` | Verifies Pi SSD mount & checks destination collisions, runs strictly additive `rsync` over SSH (`--chmod=F644,D755`, never `--delete`), triggers an LMS incremental rescan, and optionally cleans staging (`--clean-staged`). |
 | Fix existing tags | `uv run music retag Artist/Album --genre "Indie Pop" --replaygain` | Pulls album locally, applies `mutagen`/`rsgain` (or `--shell`) edits, **asserts zero filename changes** (protecting LMS playlists), pushes back with `rsync --existing`, and rescans LMS. |
 | Browse Pi (ad-hoc) | `uv run music mount` / `music umount` | Userspace `sshfs` mount at `~/SlimMedia` (no `sudo`, supports `--read-only`). |
-| Audit playlists | `uv run music audit playlists` | Checks every track reference across all `/mnt/lms/playlists/*.m3u` files on the Pi for missing/broken paths. |
+| Audit playlists | `just audit-playlists` | Checks every track reference across all `/mnt/lms/playlists/*.m3u` files on the Pi for missing/broken paths. |
+| Audit library | `just audit-lms` | Fast whole-library scan via LMS JSON-RPC for missing ReplayGain, cover art, years, bad genres, and near-duplicate artist names (`--missing-rg`, `--missing-art`, `--missing-year`, `--bad-genre`, `--artists`). |
 | Cloud backup | `uv run music backup --dry-run` / `music backup` | Runs mount-guarded `rclone copy` directly on the Pi over Ethernet (`Pi -> Google Drive`, zero laptop round-trip). Optional `--prune` uses `rclone sync --backup-dir remote:Slim_Archive/<date>`. |
 
 ## CD Ripping: `whipper` vs `abcde`

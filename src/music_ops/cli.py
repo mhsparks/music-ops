@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.console import Console
 from rich.table import Table
+from typer.core import TyperGroup
 
 from music_ops import __version__
-from music_ops.audit import AuditError, audit_pi_playlists
+from music_ops.audit import AuditError, LmsAlbumIssue, audit_lms_library, audit_pi_playlists
 from music_ops.backup import (
     BackupError,
     deploy_pi_rclone_config,
@@ -60,13 +61,26 @@ from music_ops.sync import (
     verify_pi_music_mount,
 )
 
+
+class AlphabeticalGroup(TyperGroup):
+    """Typer command group that lists subcommands alphabetically in --help."""
+
+    def list_commands(self, ctx: Any) -> list[str]:
+        return sorted(super().list_commands(ctx))
+
+
 app = typer.Typer(
     name="music",
+    cls=AlphabeticalGroup,
     help="Manage CD ripping, Bandcamp ingest, beets tagging, piCorePlayer/LMS sync, and backups.",
     no_args_is_help=True,
 )
 audit_app = typer.Typer(
-    help="Audit LMS playlists for broken paths and inspect album folders for missing tags.",
+    cls=AlphabeticalGroup,
+    help=(
+        "Audit LMS library tags/RG/art/artists (`lms`), "
+        "playlists (`playlists`), or folders (`dir`)."
+    ),
     no_args_is_help=True,
 )
 app.add_typer(audit_app, name="audit")
@@ -723,6 +737,98 @@ def audit_dir(
     if issues_only:
         albums = [a for a in albums if a.issues]
     _print_album_table("Library Audit", albums, target)
+
+
+def _print_lms_issues(title: str, issues: tuple[LmsAlbumIssue, ...], limit: int) -> None:
+    if not issues:
+        console.print(f"[green]{title}: 0 issues[/green]")
+        return
+    table = Table(title=f"{title} (showing {min(len(issues), limit)} of {len(issues)})")
+    table.add_column("Pi Album Path (for `music retag`)", style="cyan")
+    table.add_column("Artist")
+    table.add_column("Album")
+    table.add_column("Detail", style="yellow")
+    for item in issues[:limit]:
+        table.add_row(item.album_relpath, item.artist, item.album, item.detail)
+    console.print(table)
+
+
+@audit_app.command("lms")
+def audit_lms(
+    missing_rg: Annotated[
+        bool, typer.Option("--missing-rg", help="Show albums missing ReplayGain.")
+    ] = False,
+    missing_art: Annotated[
+        bool, typer.Option("--missing-art", help="Show albums missing cover art.")
+    ] = False,
+    missing_year: Annotated[
+        bool, typer.Option("--missing-year", help="Show albums missing release year.")
+    ] = False,
+    bad_genre: Annotated[
+        bool, typer.Option("--bad-genre", help="Show albums with missing/non-canonical genres.")
+    ] = False,
+    artists: Annotated[
+        bool,
+        typer.Option("--artists", help="Show potential inconsistently spelled artist duplicates."),
+    ] = False,
+    limit: Annotated[int, typer.Option("--limit", ge=1, le=500, help="Max rows per section.")] = 25,
+) -> None:
+    """Fast whole-library audit via LMS JSON-RPC (ReplayGain, art, year, genre, artists)."""
+    settings = load_settings()
+    genres = load_genres(settings.repo_root)
+    show_all = not any((missing_rg, missing_art, missing_year, bad_genre, artists))
+
+    try:
+        report = audit_lms_library(settings, genres, include_artists=show_all or artists)
+    except LmsError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    summary = Table(
+        title=(
+            f"LMS Library Audit ({report.tracks_scanned:,} tracks / "
+            f"{report.albums_scanned:,} albums)"
+        )
+    )
+    summary.add_column("Check", style="cyan")
+    summary.add_column("Count", justify="right", style="bold")
+    summary.add_row("Missing ReplayGain (albums)", str(len(report.missing_replaygain)))
+    summary.add_row("Missing Cover Art (albums)", str(len(report.missing_coverart)))
+    summary.add_row("Missing Year (albums)", str(len(report.missing_year)))
+    summary.add_row("Bad / Missing Genre (albums)", str(len(report.bad_genre)))
+    if show_all or artists:
+        summary.add_row("Near-Duplicate Artist Groups", str(len(report.similar_artists)))
+    console.print(summary)
+
+    if show_all or missing_rg:
+        _print_lms_issues("Missing ReplayGain", report.missing_replaygain, limit)
+    if show_all or missing_art:
+        _print_lms_issues("Missing Cover Art", report.missing_coverart, limit)
+    if show_all or missing_year:
+        _print_lms_issues("Missing Year", report.missing_year, limit)
+    if show_all or bad_genre:
+        _print_lms_issues("Bad / Missing Genre", report.bad_genre, limit)
+    if show_all or artists:
+        if not report.similar_artists:
+            console.print("[green]Near-Duplicate Artists: 0 groups[/green]")
+        else:
+            art_table = Table(
+                title=(
+                    f"Potential Inconsistent Artist Names "
+                    f"(showing {min(len(report.similar_artists), limit)} of "
+                    f"{len(report.similar_artists)})"
+                )
+            )
+            art_table.add_column("Variant Spellings", style="yellow")
+            for group in report.similar_artists[:limit]:
+                art_table.add_row("  |  ".join(group))
+            console.print(art_table)
+
+    console.print(
+        "\n[dim]Tip: fix any album safely in place with: "
+        'uv run music retag "<Pi Album Path>" --replaygain | --year YYYY | --genre "..." '
+        "(see `uv run music retag --help`)[/dim]"
+    )
 
 
 @app.command()

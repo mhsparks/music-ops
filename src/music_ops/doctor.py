@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from music_ops.config import Settings, file_is_owner_only
+from music_ops.config import Settings, file_is_owner_only, resolve_executable
 from music_ops.lms import LmsClient, LmsError
 from music_ops.rip import is_whipper_calibrated
 
@@ -63,14 +62,14 @@ def run_doctor(settings: Settings, *, skip_network: bool = False) -> list[CheckR
 
     # 1. Laptop tools
     for binary, purpose in REQUIRED_TOOLS:
-        found = shutil.which(binary)
+        found = resolve_executable(binary)
         if found:
             results.append(CheckResult("Laptop Tools", binary, "ok", found))
         else:
             results.append(CheckResult("Laptop Tools", binary, "fail", f"Missing ({purpose})"))
 
     for binary, purpose in OPTIONAL_TOOLS:
-        found = shutil.which(binary)
+        found = resolve_executable(binary)
         if found:
             results.append(CheckResult("Laptop Tools", binary, "ok", found))
         else:

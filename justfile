@@ -43,9 +43,17 @@ status:
 push *args:
     uv run music push {{args}}
 
+# Playlist-safe in-place tag/ReplayGain fix on Pi (`uv run music retag --help`)
+retag *args:
+    uv run music retag {{args}}
+
 # Audit all LMS .m3u playlists on the Pi for broken paths
 audit-playlists:
     uv run music audit playlists
+
+# Fast whole-library LMS audit (pass --missing-rg, --missing-art, --artists, etc.)
+audit-lms *args:
+    uv run music audit lms {{args}}
 
 # Run Pi-direct Google Drive rclone backup (pass --dry-run, --prune, etc.)
 backup *args:

@@ -8,7 +8,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from music_ops.config import Settings
+from music_ops.config import Settings, resolve_executable
 from music_ops.ingest import AUDIO_EXTENSIONS
 
 MIN_EXPECTED_PI_ENTRIES = 10
@@ -179,14 +179,15 @@ def run_push_rsync(
     return proc.returncode
 
 
-def build_beets_prune_command(album_dir: Path) -> list[str]:
+def build_beets_prune_command(album_dir: Path, *, beet_bin: str = "beet") -> list[str]:
     """Build a `beet remove` command that drops only DB records (NEVER passes -d/--delete)."""
-    return ["beet", "remove", "-f", "-a", f"path:{album_dir.resolve()}"]
+    return [beet_bin, "remove", "-f", "-a", f"path:{album_dir.resolve()}"]
 
 
 def prune_beets_staging_entries(staged_root: Path, relpaths: list[Path]) -> int:
     """Drop pushed albums from the laptop staging beets DB without deleting files."""
-    if shutil.which("beet") is None:
+    beet_bin = resolve_executable("beet")
+    if beet_bin is None:
         return 0
     staged_resolved = staged_root.resolve()
     pruned = 0
@@ -194,7 +195,7 @@ def prune_beets_staging_entries(staged_root: Path, relpaths: list[Path]) -> int:
         album_dir = (staged_resolved / rel).resolve()
         if staged_resolved not in album_dir.parents:
             continue
-        cmd = build_beets_prune_command(album_dir)
+        cmd = build_beets_prune_command(album_dir, beet_bin=beet_bin)
         proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
         if proc.returncode == 0:
             pruned += 1

@@ -85,6 +85,50 @@ class LmsClient:
         res = self.request(["playlists", 0, 1])
         return int(res.get("count", 0))
 
+    def list_titles(
+        self,
+        *,
+        tags: str = "alugyXYJ",
+        batch_size: int = 2500,
+    ) -> list[dict[str, Any]]:
+        """Fetch all library track records from LMS in paginated batches."""
+        all_titles: list[dict[str, Any]] = []
+        start = 0
+        total: int | None = None
+
+        while total is None or start < total:
+            res = self.request(["titles", start, batch_size, f"tags:{tags}"])
+            if total is None:
+                total = int(res.get("count", 0))
+            batch = list(res.get("titles_loop", []))
+            if not batch:
+                break
+            all_titles.extend(batch)
+            start += len(batch)
+
+        return all_titles
+
+    def list_artists(self, *, batch_size: int = 2500) -> list[str]:
+        """Fetch all artist names known to LMS."""
+        names: list[str] = []
+        start = 0
+        total: int | None = None
+
+        while total is None or start < total:
+            res = self.request(["artists", start, batch_size])
+            if total is None:
+                total = int(res.get("count", 0))
+            batch = list(res.get("artists_loop", []))
+            if not batch:
+                break
+            for entry in batch:
+                artist = str(entry.get("artist", "")).strip()
+                if artist:
+                    names.append(artist)
+            start += len(batch)
+
+        return names
+
     def trigger_rescan(self, mode: str = "rescan") -> dict[str, Any]:
         """Trigger a safe incremental LMS rescan ('rescan' or 'playlists')."""
         allowed = {"rescan", "playlists"}

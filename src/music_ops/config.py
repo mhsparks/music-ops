@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -284,6 +285,15 @@ def setup_laptop_configs(
         )
 
     return actions
+
+
+def resolve_executable(name: str) -> str | None:
+    """Locate a CLI binary alongside the current Python venv first, then on PATH."""
+    # Do NOT .resolve() sys.executable — in a venv it is a symlink to system Python.
+    venv_bin = Path(sys.executable).parent / name
+    if venv_bin.is_file() and os.access(venv_bin, os.X_OK):
+        return str(venv_bin)
+    return shutil.which(name)
 
 
 def file_is_owner_only(path: Path) -> bool:

@@ -11,6 +11,8 @@ from pathlib import Path
 
 import mutagen
 
+from music_ops.config import resolve_executable
+
 AUDIO_EXTENSIONS = frozenset(
     {".flac", ".mp3", ".ogg", ".opus", ".m4a", ".wav", ".aiff", ".aif", ".alac"}
 )
@@ -245,6 +247,7 @@ def build_beet_import_command(
     pretend: bool = False,
     autotag: bool = True,
     library_path: Path | None = None,
+    beet_bin: str = "beet",
 ) -> list[str]:
     """Construct a safe `beet import` command.
 
@@ -252,7 +255,7 @@ def build_beet_import_command(
     match preview that writes nothing to files or the real library DB, pass a disposable
     `library_path` alongside `-C -M -W -t`.
     """
-    cmd = ["beet"]
+    cmd = [beet_bin]
     if library_path is not None:
         cmd.extend(["-l", str(library_path)])
     cmd.append("import")
@@ -290,19 +293,20 @@ def run_beet_import(
     autotag: bool = True,
 ) -> int:
     """Run `beet import` interactively (using a disposable DB in pretend mode)."""
-    if shutil.which("beet") is None:
+    beet_bin = resolve_executable("beet")
+    if beet_bin is None:
         raise FileNotFoundError(
-            "`beet` was not found on PATH. Run via `uv run music ingest` after `uv sync`."
+            "`beet` was not found in the active environment or PATH. Run `uv sync` first."
         )
     if pretend:
         with tempfile.TemporaryDirectory(prefix="music-ops-preview-") as tmp_dir:
             temp_db = Path(tmp_dir) / "preview.db"
             cmd = build_beet_import_command(
-                target, pretend=True, autotag=autotag, library_path=temp_db
+                target, pretend=True, autotag=autotag, library_path=temp_db, beet_bin=beet_bin
             )
             proc = subprocess.run(cmd, check=False)
             return proc.returncode
 
-    cmd = build_beet_import_command(target, pretend=False, autotag=autotag)
+    cmd = build_beet_import_command(target, pretend=False, autotag=autotag, beet_bin=beet_bin)
     proc = subprocess.run(cmd, check=False)
     return proc.returncode

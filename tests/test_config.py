@@ -12,6 +12,7 @@ from music_ops.config import (
     load_genres,
     load_settings,
     render_template,
+    resolve_executable,
     setup_laptop_configs,
 )
 
@@ -121,3 +122,17 @@ def test_setup_laptop_configs_preserves_existing_whipper_offsets(
     whipper_action = next(a for a in second_actions if a.target == settings.whipper_config_path)
     assert whipper_action.status == "skipped"
     assert "read_offset = 6" in settings.whipper_config_path.read_text(encoding="utf-8")
+
+
+def test_resolve_executable_finds_venv_sibling(tmp_path: Path, monkeypatch) -> None:
+    fake_bin = tmp_path / "venv" / "bin"
+    fake_bin.mkdir(parents=True)
+    fake_python = fake_bin / "python"
+    fake_python.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_beet = fake_bin / "beet"
+    fake_beet.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_beet.chmod(0o755)
+
+    monkeypatch.setattr("music_ops.config.sys.executable", str(fake_python))
+    monkeypatch.setenv("PATH", "")
+    assert resolve_executable("beet") == str(fake_beet)
