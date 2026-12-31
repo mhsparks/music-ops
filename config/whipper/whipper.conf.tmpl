@@ -1,0 +1,9 @@
+# Default whipper configuration (installed by `music setup` if absent).
+# Run `music rip --calibrate` once with your CD drive connected to populate the [drive:...] section.
+
+[whipper.cd.rip]
+unknown = True
+output_directory = {{LOCAL_INBOX_DIR}}
+track_template = %%A/%%d/%%t_%%n
+disc_template = %%A/%%d/%%A - %%d
+cover_art = file

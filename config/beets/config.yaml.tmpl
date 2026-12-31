@@ -1,0 +1,127 @@
+# Rendered by `music setup` from config/beets/config.yaml.tmpl
+# Do NOT commit the rendered ~/.config/beets/config.yaml (contains API keys).
+
+directory: {{LOCAL_STAGED_DIR}}
+library: ~/.config/beets/musiclibrary.db
+
+import:
+    move: yes
+    copy: no
+    write: yes
+    autotag: yes
+    resume: ask
+    quiet_fallback: skip
+    log: ~/.config/beets/import.log
+
+paths:
+    default: $albumartist/$album%aunique{}/$track-$title
+    singleton: Non-Album/$artist/$title
+    comp: Various/$album%aunique{}/$track-$title
+
+# Keep underscore replacement for consistency with legacy artist folders on the Pi & Google Drive.
+replace:
+    '[\\/]': _
+    '^\.': _
+    '[\x00-\x1f]': _
+    '[<>:"\?\*\|]': _
+    '\.$': _
+    '\s+$': ''
+    '^\s+': ''
+    '\s+': _
+
+lastfm:
+    api_key: "{{LASTFM_API_KEY}}"
+
+plugins:
+    - bandcamp
+    - embedart
+    - fetchart
+    - info
+    - lastgenre
+    - musicbrainz
+    - replaygain
+
+bandcamp:
+    include_digital_only_tracks: true
+    art: true
+    search_max: 2
+
+embedart:
+    auto: yes
+    maxwidth: 1500
+    compare_threshold: 0
+    ifempty: no
+    remove_art_file: no
+    quality: 0
+    clearart_on_import: no
+
+fetchart:
+    auto: yes
+    maxwidth: 1500
+    minwidth: 500
+    fetch_for_asis: no
+    quality: 0
+    max_filesize: 0
+    enforce_ratio: no
+    cautious: no
+    cover_names:
+        - cover
+        - front
+        - art
+        - album
+        - folder
+    sources:
+        - filesystem
+        - cover_art_url
+        - coverart
+        - itunes
+        - amazon
+        - albumart
+    store_source: no
+    high_resolution: no
+    deinterlace: no
+    fanarttv_key: "{{FANARTTV_API_KEY}}"
+    lastfm_key: "{{LASTFM_API_KEY}}"
+
+lastgenre:
+    auto: yes
+    canonical: yes
+    whitelist: ~/.config/beets/genres.txt
+    min_weight: 10
+    count: 1
+    fallback: ''
+    cleanup_existing: no
+    source: album
+    force: yes
+    keep_existing: yes
+    prefer_specific: yes
+    title_case: yes
+    pretend: no
+    aliases: yes
+
+replaygain:
+    auto: yes
+    backend: ffmpeg
+    overwrite: no
+    threads: 8
+    parallel_on_import: no
+    per_disc: no
+    peak: 'true'
+    targetlevel: 89
+    r128: [Opus]
+    r128_targetlevel: 84
+
+musicbrainz:
+    search_limit: 5
+    data_source_mismatch_penalty: 0.5
+    search_query_ascii: no
+    genres: no
+    genres_tag: genre
+    external_ids:
+        discogs: no
+        bandcamp: no
+        spotify: no
+        deezer: no
+        tidal: no
+    extra_tags: []
+    aliases_as_credits: no

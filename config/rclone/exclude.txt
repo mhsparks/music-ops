@@ -1,0 +1,4 @@
+slimserver/Cache/**
+lost+found/**
+tools/**
+.venv/**

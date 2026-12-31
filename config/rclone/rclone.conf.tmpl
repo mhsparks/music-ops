@@ -1,0 +1,11 @@
+# Rendered by `music setup --pi` from config/rclone/rclone.conf.tmpl
+# Do NOT commit rendered rclone.conf files containing credentials or tokens.
+
+[{{RCLONE_REMOTE_NAME}}]
+type = drive
+scope = drive
+token = {{RCLONE_GDRIVE_TOKEN}}
+root_folder_id = {{RCLONE_GDRIVE_ROOT_FOLDER_ID}}
+client_id = {{RCLONE_GDRIVE_CLIENT_ID}}
+client_secret = {{RCLONE_GDRIVE_CLIENT_SECRET}}
+team_drive =

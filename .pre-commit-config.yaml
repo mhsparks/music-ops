@@ -1,0 +1,38 @@
+# Run manually across the whole repo:  uv run prek run --all-files
+# Install as git pre-commit hook:      uv run prek install
+# Compatible with both `prek` (Rust) and classic `pre-commit`.
+
+repos:
+  - repo: local
+    hooks:
+      - id: block-secret-files
+        name: Block committing .env or rendered rclone.conf
+        entry: "bash -c 'printf \"Refusing to commit sensitive file: %s\\n\" \"$@\" >&2; exit 1' --"
+        language: system
+        files: '(^|/)\.env($|\.(?!example$))|(^|/)rclone\.conf$'
+
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check
+        language: system
+        types_or: [python, pyi]
+
+      - id: ruff-format
+        name: ruff format --check
+        entry: uv run ruff format --check
+        language: system
+        types_or: [python, pyi]
+
+      - id: ty-check
+        name: ty check
+        entry: uv run ty check
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false
+
+      - id: pytest
+        name: pytest
+        entry: uv run pytest -q
+        language: system
+        pass_filenames: false
+        always_run: true
