@@ -18,21 +18,32 @@ Bandcamp .zip (unpack)     ─┘                                              �
                                              Pi USB SSD (/mnt/lms/music) ──► Google Drive (rclone on Pi)
 ```
 
-## Quickstart (Fedora Workstation)
+## Quickstart
 
+### 1. Laptop setup (Fedora Workstation)
 1. **Install system packages and sync the Python environment:**
    ```bash
    ./scripts/bootstrap-laptop.sh
    ```
 2. **Configure local environment & secrets:**
-   Edit `.env` (created from `.env.example`, gitignored — keep a copy in Bitwarden or your password manager) and set `LASTFM_API_KEY` and your Pi/LMS settings.
-3. **Render configs & create staging directories:**
+   Edit `.env` (created from `.env.example`, gitignored — keep a copy in Bitwarden or your password manager) and set `LASTFM_API_KEY`, Pi/LMS settings, and `RCLONE_GDRIVE_*` credentials.
+3. **Render laptop configs & create staging directories:**
    ```bash
-   uv run music setup
+   just setup
    ```
-4. **Verify laptop, SSH, and LMS connectivity:**
+
+### 2. Raspberry Pi setup (piCorePlayer 11, 64-bit)
+1. **Install `rsync.tcz` and persistent static `rclone` on the Pi USB SSD:**
    ```bash
-   uv run music doctor
+   ./scripts/setup-pi.sh
+   ```
+2. **Deploy `rclone.conf` (`chmod 600`) & `exclude.txt` to the Pi and persist via `pcp bu`:**
+   ```bash
+   uv run music setup --pi
+   ```
+3. **Verify laptop, SSH, Pi tools, and LMS connectivity:**
+   ```bash
+   just doctor
    ```
 
 *(Tip: run `uv tool install --editable .` if you want `music` available globally on your `PATH` without prefixing `uv run`.)*
@@ -43,12 +54,14 @@ Bandcamp .zip (unpack)     ─┘                                              �
 | --- | --- | --- |
 | Rip a CD | `uv run music rip` | Rips inserted CD to `~/Music/inbox` via `whipper` (or `--ripper abcde`). First time with a drive: `uv run music rip --calibrate`. |
 | Unpack Bandcamp | `uv run music unpack` | Finds audio `.zip` downloads in `~/Downloads` (ignoring non-music zips) and extracts each cleanly into `~/Music/inbox/`. |
-| Preview tagging | `uv run music ingest -p` | Runs `beets` in true read-only `--pretend` mode (writes nothing to DB or disk). |
-| Tag & stage | `uv run music ingest` | Interactive `beets` import (`musicbrainz`, `bandcamp`/`beetcamp`, `lastgenre` against `config/beets/genres.txt`, `fetchart`, `embedart`, `ffmpeg` ReplayGain) into `~/Music/staged`, followed by a `mutagen` readiness report. |
-| Check queue | `uv run music status` | Lists albums waiting in `inbox` and `staged` with ReplayGain, cover art, and canonical genre checks. |
-| Push to Pi | `uv run music push` | *(Phase 3)* Additive `rsync` over SSH + automatic LMS incremental rescan. |
-| Fix existing tags | `uv run music retag` | *(Phase 4)* Pull album → edit with `mutagen`/`rsgain` → assert zero filename changes → `rsync --existing` push back. |
-| Cloud backup | `uv run music backup` | *(Phase 5)* Mount-guarded `rclone copy` directly on the Pi over SSH. |
+| Preview tagging | `uv run music ingest -p` | True read-only `beets` match preview (uses a disposable temp DB + `-C -M -W -t`). |
+| Tag & stage | `uv run music ingest` | Interactive `beets` import (`musicbrainz`, `bandcamp`/`beetcamp`, `lastgenre` against `config/beets/genres.txt`, `fetchart`, `embedart`, `ffmpeg` ReplayGain) into `~/Music/staged`, auto-cleans leftover inbox dirs, and prints a `mutagen` readiness report. |
+| Check queue | `just status` | Lists albums waiting in `inbox` and `staged` with ReplayGain, cover art, and canonical genre checks. |
+| Push to Pi | `uv run music push --dry-run` / `music push` | Verifies Pi SSD mount & checks destination collisions, runs strictly additive `rsync` over SSH (`--chmod=F644,D755`, never `--delete`), triggers an LMS incremental rescan, and optionally cleans staging (`--clean-staged`). |
+| Fix existing tags | `uv run music retag Artist/Album --genre "Indie Pop" --replaygain` | Pulls album locally, applies `mutagen`/`rsgain` (or `--shell`) edits, **asserts zero filename changes** (protecting LMS playlists), pushes back with `rsync --existing`, and rescans LMS. |
+| Browse Pi (ad-hoc) | `uv run music mount` / `music umount` | Userspace `sshfs` mount at `~/SlimMedia` (no `sudo`, supports `--read-only`). |
+| Audit playlists | `uv run music audit playlists` | Checks every track reference across all `/mnt/lms/playlists/*.m3u` files on the Pi for missing/broken paths. |
+| Cloud backup | `uv run music backup --dry-run` / `music backup` | Runs mount-guarded `rclone copy` directly on the Pi over Ethernet (`Pi -> Google Drive`, zero laptop round-trip). Optional `--prune` uses `rclone sync --backup-dir remote:Slim_Archive/<date>`. |
 
 ## CD Ripping: `whipper` vs `abcde`
 

@@ -38,3 +38,15 @@ doctor *args:
 # Show albums queued in inbox and staged folders
 status:
     uv run music status
+
+# Push staged albums to Pi (pass --dry-run, --clean-staged, etc.)
+push *args:
+    uv run music push {{args}}
+
+# Audit all LMS .m3u playlists on the Pi for broken paths
+audit-playlists:
+    uv run music audit playlists
+
+# Run Pi-direct Google Drive rclone backup (pass --dry-run, --prune, etc.)
+backup *args:
+    uv run music backup {{args}}

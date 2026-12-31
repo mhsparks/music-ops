@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 from typing import Annotated
 
@@ -10,15 +11,37 @@ from rich.console import Console
 from rich.table import Table
 
 from music_ops import __version__
+from music_ops.audit import AuditError, audit_pi_playlists
+from music_ops.backup import (
+    BackupError,
+    deploy_pi_rclone_config,
+    run_pi_backup,
+)
 from music_ops.config import load_genres, load_settings, setup_laptop_configs
 from music_ops.doctor import run_doctor
 from music_ops.ingest import (
     AlbumSummary,
     cleanup_empty_inbox_dirs,
     find_audio_zips,
+    inspect_album_dir,
     inspect_directory,
     run_beet_import,
     safe_extract_zip,
+)
+from music_ops.lms import LmsClient, LmsError
+from music_ops.mount import MountError, mount_pi, unmount_pi
+from music_ops.retag import (
+    PathInvariantError,
+    RetagError,
+    TagEdits,
+    apply_tag_edits,
+    assert_paths_unchanged,
+    launch_edit_shell,
+    normalize_album_relpath,
+    pull_album,
+    push_retagged_album,
+    run_replaygain,
+    snapshot_relative_paths,
 )
 from music_ops.rip import (
     build_calibrate_commands,
@@ -27,12 +50,27 @@ from music_ops.rip import (
     is_whipper_calibrated,
     run_interactive,
 )
+from music_ops.sync import (
+    SyncError,
+    cleanup_staged_albums,
+    discover_staged_albums,
+    find_pi_collisions,
+    prune_beets_staging_entries,
+    run_push_rsync,
+    verify_pi_music_mount,
+)
 
 app = typer.Typer(
     name="music",
     help="Manage CD ripping, Bandcamp ingest, beets tagging, piCorePlayer/LMS sync, and backups.",
     no_args_is_help=True,
 )
+audit_app = typer.Typer(
+    help="Audit LMS playlists for broken paths and inspect album folders for missing tags.",
+    no_args_is_help=True,
+)
+app.add_typer(audit_app, name="audit")
+
 console = Console()
 
 
@@ -83,6 +121,10 @@ def version() -> None:
 
 @app.command()
 def setup(
+    pi: Annotated[
+        bool,
+        typer.Option("--pi", help="Also push rendered rclone.conf (600) and exclude.txt to Pi."),
+    ] = False,
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Preview config changes without writing.")
     ] = False,
@@ -96,7 +138,7 @@ def setup(
         ),
     ] = False,
 ) -> None:
-    """Create staging folders and render laptop configs from templates + .env."""
+    """Create staging folders and render laptop (and optionally Pi rclone) configs from .env."""
     settings = load_settings()
     actions = setup_laptop_configs(settings, force=force, dry_run=dry_run)
 
@@ -121,6 +163,23 @@ def setup(
             "[yellow]Note:[/yellow] LASTFM_API_KEY is blank in .env — fill it in and re-run "
             "`music setup` before using beets `lastgenre`."
         )
+
+    if pi:
+        try:
+            deploy_pi_rclone_config(settings, dry_run=dry_run)
+        except BackupError as exc:
+            console.print(f"[red]Pi rclone config error:[/red] {exc}")
+            raise typer.Exit(code=1) from exc
+        if dry_run:
+            console.print(
+                f"[yellow]Would deploy[/yellow] rclone.conf (600) & exclude.txt to "
+                f"{settings.pi_ssh_host} and run `pcp bu`."
+            )
+        else:
+            console.print(
+                f"[green]Deployed[/green] rclone.conf (600) & exclude.txt to "
+                f"{settings.pi_ssh_host} and persisted with `pcp bu`."
+            )
 
 
 @app.command()
@@ -284,7 +343,7 @@ def ingest(
         typer.Option(
             "--pretend",
             "-p",
-            help="True read-only beets dry run (writes nothing to DB or disk).",
+            help="True read-only beets match preview (writes nothing to DB or disk).",
         ),
     ] = False,
     no_autotag: Annotated[
@@ -323,37 +382,392 @@ def ingest(
         )
 
 
-# --- Phase 3-5 commands (implemented after piCorePlayer 11 upgrade) ---
+@app.command()
+def push(
+    target: Annotated[
+        Path | None,
+        typer.Argument(
+            help="Optional subfolder inside ~/Music/staged to push (defaults to all staged albums)."
+        ),
+    ] = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", "-n", help="Preview rsync diff without transferring.")
+    ] = False,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite",
+            help="Allow pushing albums whose folder already exists on the Pi.",
+        ),
+    ] = False,
+    allow_issues: Annotated[
+        bool,
+        typer.Option(
+            "--allow-issues",
+            help="Allow pushing albums with missing ReplayGain, cover art, or non-canonical genre.",
+        ),
+    ] = False,
+    clean_staged: Annotated[
+        bool,
+        typer.Option(
+            "--clean-staged",
+            help="Remove pushed albums from ~/Music/staged after a successful transfer.",
+        ),
+    ] = False,
+    no_rescan: Annotated[
+        bool, typer.Option("--no-rescan", help="Skip triggering LMS incremental rescan after push.")
+    ] = False,
+) -> None:
+    """Additively sync ~/Music/staged to the Pi over SSH/rsync and trigger an LMS rescan."""
+    settings = load_settings()
+    genres = load_genres(settings.repo_root)
+
+    try:
+        relpaths = discover_staged_albums(
+            settings.local_staged_dir,
+            target.expanduser().resolve() if target else None,
+        )
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    if not relpaths:
+        console.print(f"[dim]No staged albums found in {settings.local_staged_dir}.[/dim]")
+        return
+
+    # 1. Inspect metadata readiness before touching the Pi
+    summaries = [inspect_album_dir(settings.local_staged_dir / r, genres) for r in relpaths]
+    _print_album_table("Staged albums to push", summaries, settings.local_staged_dir)
+    flagged = [s for s in summaries if s.issues]
+    if flagged and not allow_issues:
+        console.print(
+            "[yellow]Aborted:[/yellow] Some staged albums have tag/ReplayGain/genre issues. "
+            "Fix them first or re-run with `--allow-issues`."
+        )
+        raise typer.Exit(code=1)
+
+    # 2. Verify Pi USB SSD mount and check destination collisions
+    try:
+        entry_count = verify_pi_music_mount(settings)
+        console.print(
+            f"[green]Pi mount verified:[/green] {settings.pi_music_dir} ({entry_count} entries)"
+        )
+        collisions = find_pi_collisions(settings, relpaths)
+    except SyncError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    if collisions:
+        console.print("[yellow]Destination collisions already on Pi:[/yellow]")
+        for col in collisions:
+            console.print(f"  - {settings.pi_music_dir}/{col.as_posix()}")
+        if not overwrite:
+            console.print(
+                "[yellow]Refusing to overwrite existing Pi albums[/yellow] "
+                "(protects LMS playlists). Remove colliding albums from ~/Music/staged, "
+                "push a specific subfolder, or pass `--overwrite` if intentional."
+            )
+            raise typer.Exit(code=1)
+
+    # 3. Additive rsync over SSH
+    mode = "DRY RUN" if dry_run else "PUSH"
+    console.print(
+        f"[bold]Running additive rsync [{mode}] -> "
+        f"{settings.pi_ssh_host}:{settings.pi_music_dir}[/bold]"
+    )
+    try:
+        rc = run_push_rsync(settings, relpaths, dry_run=dry_run)
+    except SyncError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    if rc != 0:
+        console.print(f"[red]rsync exited with code {rc}[/red]")
+        raise typer.Exit(code=rc)
+
+    if dry_run:
+        console.print("[dim]Dry run complete — no files transferred, LMS not rescanned.[/dim]")
+        return
+
+    # 4. Trigger LMS incremental rescan
+    if not no_rescan:
+        try:
+            LmsClient(settings.lms_url).trigger_rescan("rescan")
+            console.print(f"[green]Triggered LMS incremental rescan[/green] ({settings.lms_url})")
+        except LmsError as exc:
+            console.print(f"[yellow]Push succeeded, but LMS rescan failed:[/yellow] {exc}")
+
+    # 5. Optional staging cleanup (files + laptop beets staging DB)
+    if clean_staged:
+        prune_beets_staging_entries(settings.local_staged_dir, relpaths)
+        removed = cleanup_staged_albums(settings.local_staged_dir, relpaths)
+        console.print(
+            f"[dim]Cleaned {len(removed)} album(s) from {settings.local_staged_dir} "
+            "and pruned staging beets DB[/dim]"
+        )
 
 
 @app.command()
-def push() -> None:
-    """[Phase 3] Additively sync ~/Music/staged to Pi over SSH/rsync and trigger LMS rescan."""
-    console.print("[blue]Phase 3 command — scheduled right after piCorePlayer 11 upgrade.[/blue]")
+def retag(
+    album_path: Annotated[
+        str,
+        typer.Argument(
+            help="Relative album path under /mnt/lms/music (e.g. 'New_Order/Get_Ready')."
+        ),
+    ],
+    genre: Annotated[str | None, typer.Option("--genre", help="Set genre tag.")] = None,
+    artist: Annotated[str | None, typer.Option("--artist", help="Set artist tag.")] = None,
+    albumartist: Annotated[
+        str | None, typer.Option("--albumartist", help="Set albumartist tag.")
+    ] = None,
+    album: Annotated[str | None, typer.Option("--album", help="Set album title tag.")] = None,
+    year: Annotated[str | None, typer.Option("--year", help="Set date/year tag.")] = None,
+    replaygain: Annotated[
+        bool, typer.Option("--replaygain", help="Scan & write ReplayGain tags in place via rsgain.")
+    ] = False,
+    shell: Annotated[
+        bool,
+        typer.Option(
+            "--shell",
+            help="Open an interactive shell inside the pulled album folder for manual tag edits.",
+        ),
+    ] = False,
+    allow_noncanonical: Annotated[
+        bool,
+        typer.Option("--allow-noncanonical", help="Allow setting a genre outside genres.txt."),
+    ] = False,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run", "-n", help="Apply edits locally and preview rsync without pushing."
+        ),
+    ] = False,
+    no_rescan: Annotated[
+        bool, typer.Option("--no-rescan", help="Skip triggering LMS rescan after pushing changes.")
+    ] = False,
+) -> None:
+    """Playlist-safe in-place editor: pull album -> edit tags/ReplayGain -> verify paths -> push."""
+    settings = load_settings()
+    genres = load_genres(settings.repo_root)
+
+    try:
+        relpath = normalize_album_relpath(album_path, settings.pi_music_dir)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    edits = TagEdits(
+        genre=genre,
+        artist=artist,
+        albumartist=albumartist,
+        album=album,
+        year=year,
+    )
+    if genre is not None and not allow_noncanonical and genre.strip().lower() not in genres:
+        console.print(
+            f"[red]Genre {genre!r} is not in your 19 canonical genres.[/red] "
+            "Pass `--allow-noncanonical` to override."
+        )
+        raise typer.Exit(code=1)
+
+    if edits.is_empty and not replaygain and not shell:
+        console.print(
+            "[yellow]No edits specified.[/yellow] Pass at least one of "
+            "`--genre`, `--artist`, `--albumartist`, `--album`, `--year`, "
+            "`--replaygain`, or `--shell`."
+        )
+        raise typer.Exit(code=1)
+
+    with tempfile.TemporaryDirectory(prefix="music-ops-retag-") as tmp_dir:
+        work_dir = Path(tmp_dir) / "album"
+        try:
+            console.print(f"[bold]Pulling[/bold] {relpath} from {settings.pi_ssh_host}...")
+            pull_album(settings, relpath, work_dir)
+
+            before_paths = snapshot_relative_paths(work_dir)
+            if not before_paths:
+                console.print(f"[red]No files found under {relpath} on Pi.[/red]")
+                raise typer.Exit(code=1)
+
+            before_summary = inspect_album_dir(work_dir, genres)
+            _print_album_table("Before edit", [before_summary], work_dir.parent)
+
+            if not edits.is_empty:
+                updated = apply_tag_edits(work_dir, edits)
+                console.print(f"[green]Updated tags on {updated} track(s) via mutagen.[/green]")
+
+            if replaygain:
+                rc = run_replaygain(work_dir)
+                if rc != 0:
+                    console.print(f"[red]rsgain exited with code {rc}[/red]")
+                    raise typer.Exit(code=rc)
+
+            if shell:
+                console.print(
+                    "[cyan]Opening shell in pulled album folder.[/cyan] "
+                    "Edit tags only (do NOT rename/add/delete files); exit shell to continue."
+                )
+                launch_edit_shell(work_dir)
+
+            # Enforce strict zero-rename invariant before touching the Pi
+            after_paths = snapshot_relative_paths(work_dir)
+            assert_paths_unchanged(before_paths, after_paths)
+            console.print(
+                "[green]Filename-invariance check passed[/green] "
+                f"({len(after_paths)} files unchanged)."
+            )
+
+            after_summary = inspect_album_dir(work_dir, genres)
+            _print_album_table("After edit", [after_summary], work_dir.parent)
+
+            push_retagged_album(settings, work_dir, relpath, dry_run=dry_run)
+        except (RetagError, PathInvariantError) as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(code=1) from exc
+
+    if dry_run:
+        console.print("[dim]Dry run complete — Pi files untouched.[/dim]")
+        return
+
+    if not no_rescan:
+        try:
+            LmsClient(settings.lms_url).trigger_rescan("rescan")
+            console.print(f"[green]Triggered LMS incremental rescan[/green] ({settings.lms_url})")
+        except LmsError as exc:
+            console.print(f"[yellow]Push succeeded, but LMS rescan failed:[/yellow] {exc}")
 
 
 @app.command()
-def retag() -> None:
-    """[Phase 4] Playlist-safe in-place tag/ReplayGain editor (pull -> edit -> verify -> push)."""
-    console.print("[blue]Phase 4 command — scheduled right after Phase 3.[/blue]")
+def mount(
+    read_only: Annotated[
+        bool, typer.Option("--read-only", "-r", help="Mount read-only for safe browsing.")
+    ] = False,
+) -> None:
+    """Mount /mnt/lms in userspace via sshfs (no sudo)."""
+    settings = load_settings()
+    try:
+        mounted = mount_pi(settings, read_only=read_only)
+    except MountError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    if mounted:
+        mode = " (read-only)" if read_only else ""
+        console.print(
+            f"[green]Mounted[/green] {settings.pi_ssh_host}:{settings.pi_lms_root} -> "
+            f"{settings.mount_point}{mode}"
+        )
+    else:
+        console.print(f"[dim]Already mounted at {settings.mount_point}[/dim]")
 
 
 @app.command()
-def mount() -> None:
-    """[Phase 4] Mount /mnt/lms in userspace via sshfs (no sudo)."""
-    console.print("[blue]Phase 4 command — scheduled right after Phase 3.[/blue]")
+def umount() -> None:
+    """Unmount the userspace sshfs Pi mount."""
+    settings = load_settings()
+    try:
+        unmounted = unmount_pi(settings)
+    except MountError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    if unmounted:
+        console.print(f"[green]Unmounted[/green] {settings.mount_point}")
+    else:
+        console.print(f"[dim]{settings.mount_point} is not mounted.[/dim]")
+
+
+@audit_app.command("playlists")
+def audit_playlists() -> None:
+    """Verify every track path referenced across all LMS .m3u playlists exists on the Pi."""
+    settings = load_settings()
+    try:
+        report = audit_pi_playlists(settings)
+    except AuditError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        f"Checked [bold]{report.playlists_checked}[/bold] playlists "
+        f"([bold]{report.tracks_checked:,}[/bold] local track paths, "
+        f"[dim]{report.skipped_uris:,} non-file URIs skipped[/dim])."
+    )
+    if not report.broken:
+        console.print("[green]All playlist references resolve to existing files on disk![/green]")
+        return
+
+    table = Table(title=f"Broken Playlist References ({len(report.broken)})")
+    table.add_column("Playlist", style="cyan")
+    table.add_column("Missing Path", style="yellow")
+    for ref in report.broken:
+        table.add_row(ref.playlist, ref.missing_path)
+    console.print(table)
+    raise typer.Exit(code=1)
+
+
+@audit_app.command("dir")
+def audit_dir(
+    path: Annotated[
+        Path, typer.Argument(help="Local or sshfs-mounted directory to scan for tag/RG/art issues.")
+    ],
+    issues_only: Annotated[
+        bool, typer.Option("--issues-only", help="Only display albums with detected issues.")
+    ] = False,
+) -> None:
+    """Scan a directory for missing ReplayGain, missing artwork, or non-canonical genres."""
+    settings = load_settings()
+    genres = load_genres(settings.repo_root)
+    target = path.expanduser().resolve()
+    if not target.is_dir():
+        console.print(f"[red]Directory not found:[/red] {target}")
+        raise typer.Exit(code=1)
+
+    albums = inspect_directory(target, genres)
+    if issues_only:
+        albums = [a for a in albums if a.issues]
+    _print_album_table("Library Audit", albums, target)
 
 
 @app.command()
-def audit() -> None:
-    """[Phase 4] Audit LMS .m3u playlists for broken paths and scan folders for missing tags."""
-    console.print("[blue]Phase 4 command — scheduled right after Phase 3.[/blue]")
+def backup(
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", "-n", help="Preview rclone backup without uploading.")
+    ] = False,
+    prune: Annotated[
+        bool,
+        typer.Option(
+            "--prune",
+            help=(
+                "Use `rclone sync --backup-dir remote:Slim_Archive/<date>` instead of "
+                "additive `rclone copy`."
+            ),
+        ),
+    ] = False,
+    transfers: Annotated[
+        int, typer.Option("--transfers", ge=1, le=16, help="Parallel rclone file transfers.")
+    ] = 4,
+) -> None:
+    """Run mount-guarded rclone Google Drive backup directly on the Pi over SSH."""
+    settings = load_settings()
+    mode = "SYNC (with archive backup-dir)" if prune else "COPY (additive, safe default)"
+    if dry_run:
+        mode += " [DRY RUN]"
+    console.print(
+        f"[bold]Running Pi-direct rclone {mode}[/bold]: "
+        f"{settings.pi_lms_root} -> {settings.rclone_remote_name}:{settings.rclone_remote_path}"
+    )
 
+    if prune and not dry_run:
+        confirmed = typer.confirm(
+            "Prune mode runs `rclone sync` (moving removed Drive files to Slim_Archive/<date>). "
+            "Continue?",
+            default=False,
+        )
+        if not confirmed:
+            console.print("[dim]Cancelled.[/dim]")
+            raise typer.Exit(code=0)
 
-@app.command()
-def backup() -> None:
-    """[Phase 5] Run guarded rclone Google Drive backup directly on the Pi over SSH."""
-    console.print("[blue]Phase 5 command — scheduled after piCorePlayer 11 upgrade.[/blue]")
+    rc = run_pi_backup(settings, dry_run=dry_run, prune=prune, transfers=transfers)
+    if rc != 0:
+        console.print(f"[red]Pi rclone backup exited with code {rc}[/red]")
+        raise typer.Exit(code=rc)
 
 
 if __name__ == "__main__":
