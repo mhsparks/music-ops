@@ -239,7 +239,7 @@ def setup_laptop_configs(
             SetupAction(
                 genres_dest,
                 "updated" if existed else "created",
-                "Copied canonical 19-genre whitelist",
+                "Copied canonical genre whitelist",
             )
         )
 

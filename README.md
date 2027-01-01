@@ -1,10 +1,10 @@
 # music-ops
 
-A personal, reproducible toolkit and configuration repo for managing a ~1 TB FLAC/MP3 music collection hosted on a **Raspberry Pi ([piCorePlayer](https://www.picoreplayer.org/) + [Lyrion Music Server](https://lyrion.org/))**, managed from a Linux laptop using **Python ([uv](https://docs.astral.sh/uv/))**, **[beets](https://beets.io/) + [beetcamp](https://github.com/snejus/beetcamp)**, **[whipper](https://github.com/whipper-team/whipper) / [abcde](https://abcde.einval.com/)**, **[mutagen](https://mutagen.readthedocs.io/)**, and **[rclone](https://rclone.org/)**.
+A personal, reproducible toolkit and configuration repo for managing a large FLAC/MP3 music collection hosted on a **Raspberry Pi ([piCorePlayer](https://www.picoreplayer.org/) + [Lyrion Music Server](https://lyrion.org/))**, managed from a Linux laptop using **Python ([uv](https://docs.astral.sh/uv/))**, **[beets](https://beets.io/) + [beetcamp](https://github.com/snejus/beetcamp)**, **[whipper](https://github.com/whipper-team/whipper) / [abcde](https://abcde.einval.com/)**, **[mutagen](https://mutagen.readthedocs.io/)**, and **[rclone](https://rclone.org/)**.
 
 ## Architecture Overview
 
-- **Master library (~1 TB):** USB SSD mounted at `/mnt/lms/music/` on a Raspberry Pi 4 running piCorePlayer & Lyrion Music Server (LMS).
+- **Master library:** USB SSD mounted at `/mnt/lms/music/` on a Raspberry Pi 4 running piCorePlayer & Lyrion Music Server (LMS) — too large to mirror on the laptop.
 - **Playlists:** Saved as `#EXTM3U` files under `/mnt/lms/playlists/`. Existing tracks on the Pi are **never renamed or moved** so playlists stay intact.
 - **Laptop (management & staging only):** Never mirrors the full library. New CD rips and Bandcamp downloads pass through `~/Music/inbox` → `beets` (`~/Music/staged`) → additive `rsync` over SSH to the Pi → automatic LMS incremental rescan.
 - **Cloud backup:** `rclone copy` running directly on the Pi over Ethernet to Google Drive (backing up music, playlists, and LMS prefs while excluding caches), behind a mount/sanity pre-flight guard.

@@ -5,8 +5,8 @@ For architecture and user-facing usage, read `README.md` instead of duplicating 
 
 ## Hard Safety Invariants
 
-- **Never rename, move, or delete existing tracks on the Pi (`/mnt/lms/music`).** 159 LMS `.m3u` playlists depend on exact `/mnt/lms/music/...` file paths.
-- **`music push` must stay strictly additive:** never pass `--delete` (the laptop only holds staged albums, not the 1 TB master library). Always keep the Pi mount guard and destination collision check.
+- **Never rename, move, or delete existing tracks on the Pi (`/mnt/lms/music`).** LMS `.m3u` playlists depend on exact `/mnt/lms/music/...` file paths.
+- **`music push` must stay strictly additive:** never pass `--delete` (the laptop only holds staged albums, not the full master library). Always keep the Pi mount guard and destination collision check.
 - **`music retag` must preserve paths:** keep the before/after `snapshot_relative_paths` invariance guard and `rsync --existing`.
 - **`music backup` must default to additive `rclone copy`** behind the `/proc/mounts` + entry-count guard. Destructive pruning stays opt-in (`--prune`) with `--backup-dir`.
 - **Public repo secret hygiene:** real hosts/keys/OAuth tokens belong only in gitignored `.env`. Never commit `.env` or rendered `rclone.conf`.
