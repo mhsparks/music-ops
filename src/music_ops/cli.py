@@ -578,7 +578,8 @@ def retag(
     )
     if genre is not None and not allow_noncanonical and genre.strip().lower() not in genres:
         console.print(
-            f"[red]Genre {genre!r} is not in your 19 canonical genres.[/red] "
+            f"[red]Genre {genre!r} is not in your canonical genres "
+            f"({len(genres)} in genres.txt).[/red] "
             "Pass `--allow-noncanonical` to override."
         )
         raise typer.Exit(code=1)
