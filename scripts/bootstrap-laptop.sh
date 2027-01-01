@@ -23,16 +23,17 @@ mkdir -p "${HOME}/Music/inbox" "${HOME}/Music/staged"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-echo "==> Syncing Python environment with uv..."
+echo "==> Syncing Python environment and installing global 'music' CLI with uv..."
 cd "${REPO_ROOT}"
 uv sync
+uv tool install --editable "${REPO_ROOT}"
 
 if [[ ! -f "${REPO_ROOT}/.env" ]]; then
     cp "${REPO_ROOT}/.env.example" "${REPO_ROOT}/.env"
-    echo "==> Created .env from .env.example — fill in your API keys before running 'uv run music setup'."
+    echo "==> Created .env from .env.example — fill in your API keys before running 'music setup'."
 fi
 
 echo "==> Done! Next steps:"
 echo "    1. Edit ${REPO_ROOT}/.env (at minimum LASTFM_API_KEY)"
-echo "    2. Run: uv run music setup"
-echo "    3. Run: uv run music doctor"
+echo "    2. Run: music setup"
+echo "    3. Run: music doctor"

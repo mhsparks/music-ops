@@ -826,8 +826,8 @@ def audit_lms(
 
     console.print(
         "\n[dim]Tip: fix any album safely in place with: "
-        'uv run music retag "<Pi Album Path>" --replaygain | --year YYYY | --genre "..." '
-        "(see `uv run music retag --help`)[/dim]"
+        'music retag "<Pi Album Path>" --replaygain | --year YYYY | --genre "..." '
+        "(see `music retag --help`)[/dim]"
     )
 
 

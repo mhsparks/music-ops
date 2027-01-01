@@ -52,4 +52,4 @@ mkdir -p /home/tc/.config/rclone
 pcp bu
 "
 
-echo "==> Pi setup complete! Next: fill in RCLONE_GDRIVE_* in .env and run 'uv run music setup --pi'."
+echo "==> Pi setup complete! Next: fill in RCLONE_GDRIVE_* in .env and run 'music setup --pi'."
