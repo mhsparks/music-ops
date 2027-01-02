@@ -209,14 +209,18 @@ def run_doctor(settings: Settings, *, skip_network: bool = False) -> list[CheckR
         )
         if "MISSING_RSYNC" in rsync_info:
             results.append(
-                CheckResult("Pi (SSH)", "Pi rsync", "warn", "Not installed yet (Phase 3 / pCP 11)")
+                CheckResult(
+                    "Pi (SSH)", "Pi rsync", "warn", "Not installed yet — run scripts/setup-pi.sh"
+                )
             )
         else:
             results.append(CheckResult("Pi (SSH)", "Pi rsync", "ok", rsync_info))
 
         if "MISSING_RCLONE" in rclone_info:
             results.append(
-                CheckResult("Pi (SSH)", "Pi rclone", "info", "Not deployed yet (Phase 5 / pCP 11)")
+                CheckResult(
+                    "Pi (SSH)", "Pi rclone", "info", "Not deployed yet — run scripts/setup-pi.sh"
+                )
             )
         else:
             results.append(CheckResult("Pi (SSH)", "Pi rclone", "ok", "Available"))
