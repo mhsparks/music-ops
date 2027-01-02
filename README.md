@@ -120,6 +120,14 @@ music backup --prune --dry-run
 music backup --prune
 ```
 
+**Google Drive OAuth tip:** Follow [rclone's custom client ID guide](https://rclone.org/drive/#making-your-own-client-id) once to create a personal Google Cloud OAuth Desktop App (`RCLONE_GDRIVE_CLIENT_ID` / `RCLONE_GDRIVE_CLIENT_SECRET`), and set the OAuth consent screen Publishing Status to **In production** (otherwise Google expires refresh tokens every 7 days). To generate or refresh `RCLONE_GDRIVE_TOKEN` anytime without touching Cloud Console:
+
+```bash
+rclone authorize "drive" "$RCLONE_GDRIVE_CLIENT_ID" "$RCLONE_GDRIVE_CLIENT_SECRET"
+```
+
+Paste the returned JSON into `.env` (and your password manager), then run `music setup --pi`.
+
 ## CD Ripping: `whipper` vs `abcde`
 
 `music rip` wraps both tools into the same `~/Music/inbox` → `beets` pipeline so you can pick the right trade-off per disc (configure `DEFAULT_RIPPER` in `.env`, or override per run with `--ripper abcde` / `--ripper whipper`):
