@@ -47,23 +47,78 @@ Bandcamp .zip (unpack)     ─┘                                              �
    music doctor
    ```
 
-## Daily Workflow
+## Workflows
 
-Use **`music`** from any directory for all library operations (`music --help` lists all commands alphabetically):
+Use **`music`** from any directory (`music --help` lists all commands alphabetically). Everything falls into three workflows:
 
-| Step | Command | What it does |
-| --- | --- | --- |
-| Rip a CD | `music rip` | Rips inserted CD to `~/Music/inbox` via `whipper` (or `--ripper abcde`). First time with a drive: `music rip --calibrate`. |
-| Unpack Bandcamp | `music unpack` | Finds audio `.zip` downloads in `~/Downloads` (ignoring non-music zips) and extracts each cleanly into `~/Music/inbox/`. |
-| Preview tagging | `music ingest -p` | True read-only `beets` match preview (uses a disposable temp DB + `-C -M -W -t`). |
-| Tag & stage | `music ingest` | Interactive `beets` import (`musicbrainz`, `bandcamp`/`beetcamp`, `lastgenre` against `config/beets/genres.txt`, `fetchart`, `embedart`, `ffmpeg` ReplayGain) into `~/Music/staged`, auto-cleans leftover inbox dirs, and prints a `mutagen` readiness report. |
-| Check queue | `music status` | Lists albums waiting in `inbox` and `staged` with ReplayGain, cover art, and canonical genre checks. |
-| Push to Pi | `music push --dry-run` / `music push` | Verifies Pi SSD mount & checks destination collisions, runs strictly additive `rsync` over SSH (`--chmod=F644,D755`, never `--delete`), triggers an LMS incremental rescan, and optionally cleans staging (`--clean-staged`). |
-| Fix existing tags | `music retag Artist/Album --genre "Indie Pop" --replaygain` | Pulls album locally, applies `mutagen`/`rsgain` (or `--shell`) edits, **asserts zero filename changes** (protecting LMS playlists), pushes back with `rsync --existing`, and rescans LMS. |
-| Browse Pi (ad-hoc) | `music mount` / `music umount` | Userspace `sshfs` mount (no `sudo`, supports `--read-only`). |
-| Audit playlists | `music audit playlists` | Checks every local track reference across all `/mnt/lms/playlists/*.m3u` files on the Pi for missing/broken paths. |
-| Audit library | `music audit lms` | Fast whole-library scan via LMS JSON-RPC for missing ReplayGain, cover art, years, bad genres, and near-duplicate artist names (`--missing-rg`, `--missing-art`, `--missing-year`, `--bad-genre`, `--artists`). |
-| Cloud backup | `music backup --dry-run` / `music backup` | Runs mount-guarded `rclone copy` directly on the Pi over Ethernet (`Pi -> Google Drive`, zero laptop round-trip). Optional `--prune` uses `rclone sync --backup-dir remote:Slim_Archive/<date>`. |
+### 1. Add new music (`rip` / `unpack` → `ingest` → `status` → `push`)
+
+```bash
+# From CD (one-time per drive: `music rip --calibrate`)
+music rip                       # uses whipper by default, or `--ripper abcde`
+
+# Or from Bandcamp downloads (finds audio .zips in ~/Downloads, ignores non-music zips)
+music unpack
+
+# Preview matches read-only, then tag/fetch art/ReplayGain into ~/Music/staged
+music ingest -p                 # disposable temp DB + -C -M -W -t (writes nothing)
+music ingest                    # interactive beets + beetcamp + lastgenre + ffmpeg RG
+music status                    # check staged albums for RG, cover art, canonical genres
+
+# Preview & push additively to the Pi, trigger LMS rescan, and clean local staging + beets DB
+music push --dry-run
+music push --clean-staged
+```
+
+### 2. Audit & update existing tags (`audit` → `retag` / `mount` / `umount`)
+
+Existing files on `/mnt/lms/music` are **never renamed or moved** so LMS `.m3u` playlists stay intact.
+
+```bash
+# Spot issues across the full LMS library or verify all .m3u playlist paths
+music audit lms                 # ReplayGain, cover art, year, genre, near-duplicate artists
+music audit playlists           # verifies every local track path in /mnt/lms/playlists/*.m3u
+
+# Album-level playlist-safe fixes (pull -> edit -> verify zero renames -> rsync --existing -> rescan)
+music retag "Artist/Album" --replaygain --dry-run
+music retag "Artist/Album" --genre "Indie Pop" --year 2024 --replaygain
+
+# Per-track manual edits (still protected by the filename-invariance guard)
+music retag "Various/Some_Comp" --shell
+
+# Ad-hoc browsing or batch edits over userspace sshfs (no sudo; supports --read-only)
+music mount
+music umount
+```
+
+**Quick manual tag pointers** (when using `music retag --shell` or `music mount`):
+- **FLAC (`metaflac`):**
+  ```bash
+  metaflac --list --block-type=VORBIS_COMMENT track.flac
+  metaflac --remove-tag=ARTIST --set-tag="ARTIST=Correct Artist" track.flac
+  ```
+- **MP3 (`mid3v2`, bundled with `mutagen`):**
+  ```bash
+  mid3v2 -l track.mp3
+  mid3v2 -a "Correct Artist" track.mp3     # only updates TPE1; leaves TPE2/albumartist alone
+  ```
+- **Ghost artist/albumartist tags on legacy MP3s (APEv2):** Older `mp3gain` runs can leave `APEv2` blocks at the end of MP3s that `mid3v2` doesn't show but LMS still reads. Strip just the APEv2 block (leaving ID3v2 intact) via `mutagen`:
+  ```bash
+  python -c "from mutagen.apev2 import delete; delete('track.mp3')"
+  ```
+
+### 3. Back up to Google Drive (`backup`)
+
+Run after adding music or updating tags — executes `rclone` directly on the Pi over Ethernet behind a `/proc/mounts` + library-size guard:
+
+```bash
+music backup --dry-run          # preview additive `rclone copy`
+music backup                    # copy new/updated files Pi -> Google Drive
+
+# Optional: tidy renamed/removed Drive files into remote:Slim_Archive/<YYYY-MM-DD>
+music backup --prune --dry-run
+music backup --prune
+```
 
 ## CD Ripping: `whipper` vs `abcde`
 
