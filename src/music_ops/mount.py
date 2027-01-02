@@ -48,7 +48,18 @@ def mount_pi(settings: Settings, *, read_only: bool = False) -> bool:
     return True
 
 
-def unmount_pi(settings: Settings) -> bool:
+def build_unmount_command(
+    mount_point: Path,
+    *,
+    unmount_bin: str = "fusermount3",
+    lazy: bool = False,
+) -> list[str]:
+    """Build the userspace fusermount unmount command."""
+    flag = "-uz" if lazy else "-u"
+    return [unmount_bin, flag, str(mount_point)]
+
+
+def unmount_pi(settings: Settings, *, lazy: bool = False) -> bool:
     """Unmount MOUNT_POINT using fusermount3/fusermount. Returns False if not mounted."""
     if not is_mounted(settings.mount_point):
         return False
@@ -56,13 +67,15 @@ def unmount_pi(settings: Settings) -> bool:
     if unmount_bin is None:
         raise MountError("Neither `fusermount3` nor `fusermount` is installed.")
 
-    proc = subprocess.run(
-        [unmount_bin, "-u", str(settings.mount_point)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    cmd = build_unmount_command(settings.mount_point, unmount_bin=unmount_bin, lazy=lazy)
+    proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
     if proc.returncode != 0:
         err = proc.stderr.strip() or f"{unmount_bin} exited with code {proc.returncode}"
-        raise MountError(f"Failed unmounting {settings.mount_point}: {err}")
+        msg = f"Failed unmounting {settings.mount_point}: {err}"
+        if not lazy and "busy" in err.lower():
+            msg += (
+                f"\nHint: run `fuser -vm {settings.mount_point}` to see what is holding it "
+                "open, or retry with `music umount --lazy`."
+            )
+        raise MountError(msg)
     return True
