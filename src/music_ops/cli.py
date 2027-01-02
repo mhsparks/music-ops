@@ -675,16 +675,26 @@ def mount(
 
 
 @app.command()
-def umount() -> None:
+def umount(
+    lazy: Annotated[
+        bool,
+        typer.Option(
+            "--lazy",
+            "-z",
+            help="Lazy unmount (detach immediately when a desktop portal holds the mount busy).",
+        ),
+    ] = False,
+) -> None:
     """Unmount the userspace sshfs Pi mount."""
     settings = load_settings()
     try:
-        unmounted = unmount_pi(settings)
+        unmounted = unmount_pi(settings, lazy=lazy)
     except MountError as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc
     if unmounted:
-        console.print(f"[green]Unmounted[/green] {settings.mount_point}")
+        suffix = " (lazy)" if lazy else ""
+        console.print(f"[green]Unmounted[/green] {settings.mount_point}{suffix}")
     else:
         console.print(f"[dim]{settings.mount_point} is not mounted.[/dim]")
 
